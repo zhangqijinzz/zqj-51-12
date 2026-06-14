@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import {
   LineChart,
   Line,
@@ -14,14 +14,52 @@ import {
   Pie,
   Cell,
 } from 'recharts';
-import { Users, DollarSign, TrendingUp, ShoppingBag, Award, AlertTriangle, Lightbulb, Play } from 'lucide-react';
+import { Users, DollarSign, TrendingUp, ShoppingBag, Award, AlertTriangle, Lightbulb, Play, Package, Clock, Tag } from 'lucide-react';
 import { useAppStore } from '@/store/useAppStore';
-import { AnalyticsService } from '@/services/AnalyticsService';
+import { AnalyticsService, type AnalysisDimension } from '@/services/AnalyticsService';
 
 const PIE_COLORS = ['#FF8C42', '#FF4D6D', '#7CB518', '#3A86FF', '#FFD700', '#8B5CF6', '#EC4899', '#14B8A6'];
 
+const METRIC_COLORS: Record<string, string> = {
+  visitors: '#3A86FF',
+  buyers: '#8B5CF6',
+  revenue: '#FF8C42',
+  profit: '#7CB518',
+  conversionRate: '#EC4899',
+};
+
+const METRIC_LABELS: Record<string, string> = {
+  visitors: '访客',
+  buyers: '购买人数',
+  revenue: '营收',
+  profit: '利润',
+  conversionRate: '转化率(%)',
+};
+
+const DIMENSION_TABS: { key: AnalysisDimension; label: string; icon: React.ReactNode }[] = [
+  { key: 'product', label: '按商品', icon: <Package className="w-4 h-4" /> },
+  { key: 'time', label: '按时段', icon: <Clock className="w-4 h-4" /> },
+  { key: 'tag', label: '按场景标签', icon: <Tag className="w-4 h-4" /> },
+];
+
+function EmptyState({ title, description, icon }: { title: string; description: string; icon: string }) {
+  return (
+    <div className="h-[300px] flex flex-col items-center justify-center text-gray-400">
+      <div className="w-16 h-16 mb-4 bg-gray-100 rounded-full flex items-center justify-center">
+        <span className="text-3xl">{icon}</span>
+      </div>
+      <p className="font-medium text-gray-600 mb-1">{title}</p>
+      <p className="text-sm text-gray-400 max-w-xs text-center">{description}</p>
+    </div>
+  );
+}
+
 export default function ReviewPanel() {
   const { simulationResults, products, selectedScene, setActiveTab, discountRules } = useAppStore();
+
+  const [activeDimension, setActiveDimension] = useState<AnalysisDimension>('product');
+  const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
+  const [selectedMetrics, setSelectedMetrics] = useState<string[]>(['revenue', 'profit', 'visitors']);
 
   const summary = useMemo(
     () => AnalyticsService.calculateSummary(simulationResults),
@@ -69,38 +107,68 @@ export default function ReviewPanel() {
     [simulationResults, products, selectedScene]
   );
 
-  const chartData = useMemo(() => {
-    return simulationResults.map((r, idx) => ({
-      hour: `第${idx + 1}时`,
-      访客: r.visitors,
-      购买: r.buyers,
-      营收: Math.round(r.revenue),
-      利润: Math.round(r.profit),
-      转化率: r.conversionRate,
+  const productMultiMetrics = useMemo(
+    () => AnalyticsService.calculateProductMultiMetrics(simulationResults, products),
+    [simulationResults, products]
+  );
+
+  const timeSeriesData = useMemo(
+    () => AnalyticsService.calculateTimeSeriesMetrics(simulationResults),
+    [simulationResults]
+  );
+
+  const tagPerformance = useMemo(
+    () => AnalyticsService.calculateTagPerformance(simulationResults, products),
+    [simulationResults, products]
+  );
+
+  const selectedProduct = useMemo(() => {
+    if (!selectedProductId && productMultiMetrics.length > 0) {
+      return productMultiMetrics[0];
+    }
+    return productMultiMetrics.find((p) => p.productId === selectedProductId) || productMultiMetrics[0] || null;
+  }, [selectedProductId, productMultiMetrics]);
+
+  const productBarChartData = useMemo(() => {
+    if (!selectedProduct) return [];
+    const { metrics } = selectedProduct;
+    return [
+      { name: '销量', value: metrics.销量, unit: '件' },
+      { name: '营收', value: metrics.营收, unit: '元' },
+      { name: '利润', value: metrics.利润, unit: '元' },
+      { name: '售罄率', value: metrics.售罄率, unit: '%' },
+      { name: '客单价', value: metrics.客单价, unit: '元' },
+    ];
+  }, [selectedProduct]);
+
+  const filteredTimeSeriesData = useMemo(() => {
+    return timeSeriesData.map((item) => {
+      const filtered: Record<string, unknown> = { hour: item.hour };
+      selectedMetrics.forEach((m) => {
+        filtered[METRIC_LABELS[m]] = item[m as keyof typeof item];
+      });
+      return filtered;
+    });
+  }, [timeSeriesData, selectedMetrics]);
+
+  const tagPieData = useMemo(() => {
+    return tagPerformance.map((t) => ({
+      name: t.tag,
+      value: Math.round(t.profit),
+      revenue: Math.round(t.revenue),
+      sold: t.totalSold,
+      profitContribution: t.profitContribution,
+      salesContribution: t.salesContribution,
     }));
-  }, [simulationResults]);
+  }, [tagPerformance]);
 
-  const productChartData = useMemo(() => {
-    return productPerf
-      .filter((p) => p.totalSold > 0)
-      .slice(0, 8)
-      .map((p) => ({
-        name: p.name,
-        销量: p.totalSold,
-        利润: Math.round(p.profit),
-        revenue: Math.round(p.revenue),
-      }));
-  }, [productPerf]);
-
-  const pieData = useMemo(() => {
-    return productPerf
-      .filter((p) => p.revenue > 0)
-      .slice(0, 8)
-      .map((p) => ({
-        name: p.name,
-        value: Math.round(p.revenue),
-      }));
-  }, [productPerf]);
+  const toggleMetric = (metric: string) => {
+    setSelectedMetrics((prev) =>
+      prev.includes(metric)
+        ? prev.filter((m) => m !== metric)
+        : [...prev, metric]
+    );
+  };
 
   if (simulationResults.length === 0) {
     return (
@@ -223,205 +291,432 @@ export default function ReviewPanel() {
           </div>
         )}
 
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <div className="bg-white rounded-xl p-5 border border-gray-100 shadow-sm">
-            <h3 className="font-bold text-gray-800 mb-4 flex items-center gap-2">
-              <span className="text-lg">📈</span>
-              经营趋势
-            </h3>
-            <ResponsiveContainer width="100%" height={260}>
-              <LineChart data={chartData}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
-                <XAxis dataKey="hour" tick={{ fontSize: 12 }} stroke="#999" />
-                <YAxis tick={{ fontSize: 12 }} stroke="#999" />
-                <Tooltip
-                  contentStyle={{
-                    borderRadius: 8,
-                    border: '1px solid #eee',
-                    boxShadow: '0 2px 8px rgba(0,0,0,0.08)',
-                  }}
-                />
-                <Legend />
-                <Line
-                  type="monotone"
-                  dataKey="营收"
-                  stroke="#FF8C42"
-                  strokeWidth={3}
-                  dot={{ fill: '#FF8C42', strokeWidth: 2, r: 4 }}
-                  activeDot={{ r: 6 }}
-                />
-                <Line
-                  type="monotone"
-                  dataKey="利润"
-                  stroke="#7CB518"
-                  strokeWidth={3}
-                  dot={{ fill: '#7CB518', strokeWidth: 2, r: 4 }}
-                  activeDot={{ r: 6 }}
-                />
-                <Line
-                  type="monotone"
-                  dataKey="访客"
-                  stroke="#3A86FF"
-                  strokeWidth={2}
-                  strokeDasharray="5 5"
-                  dot={{ fill: '#3A86FF', strokeWidth: 2, r: 3 }}
-                />
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
-
-          <div className="bg-white rounded-xl p-5 border border-gray-100 shadow-sm">
-            <h3 className="font-bold text-gray-800 mb-4 flex items-center gap-2">
-              <span className="text-lg">🏆</span>
-              商品销量排行
-            </h3>
-            {productChartData.length > 0 ? (
-              <ResponsiveContainer width="100%" height={260}>
-                <BarChart data={productChartData} layout="vertical">
-                  <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
-                  <XAxis type="number" tick={{ fontSize: 12 }} stroke="#999" />
-                  <YAxis
-                    type="category"
-                    dataKey="name"
-                    tick={{ fontSize: 12 }}
-                    stroke="#999"
-                    width={80}
-                  />
-                  <Tooltip
-                    contentStyle={{
-                      borderRadius: 8,
-                      border: '1px solid #eee',
-                      boxShadow: '0 2px 8px rgba(0,0,0,0.08)',
-                    }}
-                  />
-                  <Legend />
-                  <Bar dataKey="销量" fill="#FF8C42" radius={[0, 4, 4, 0]} />
-                  <Bar dataKey="利润" fill="#7CB518" radius={[0, 4, 4, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            ) : (
-              <div className="h-[260px] flex items-center justify-center text-gray-400">
-                暂无销售数据
+        <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
+          <div className="border-b border-gray-100 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="flex items-center gap-2">
+                <span className="text-lg">📊</span>
+                <h3 className="font-bold text-gray-800">分析维度</h3>
               </div>
-            )}
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <div className="bg-white rounded-xl p-5 border border-gray-100 shadow-sm">
-            <h3 className="font-bold text-gray-800 mb-4 flex items-center gap-2">
-              <span className="text-lg">🥧</span>
-              营收构成
-            </h3>
-            {pieData.length > 0 ? (
-              <ResponsiveContainer width="100%" height={260}>
-                <PieChart>
-                  <Pie
-                    data={pieData}
-                    cx="50%"
-                    cy="50%"
-                    innerRadius={50}
-                    outerRadius={90}
-                    paddingAngle={2}
-                    dataKey="value"
+              <div className="flex bg-gray-100 rounded-lg p-1">
+                {DIMENSION_TABS.map((tab) => (
+                  <button
+                    key={tab.key}
+                    onClick={() => setActiveDimension(tab.key)}
+                    className={`flex items-center gap-2 px-4 py-2 rounded-md text-sm font-medium transition-all ${
+                      activeDimension === tab.key
+                        ? 'bg-white text-orange-600 shadow-sm'
+                        : 'text-gray-600 hover:text-gray-800'
+                    }`}
                   >
-                    {pieData.map((_, index) => (
-                      <Cell key={`cell-${index}`} fill={PIE_COLORS[index % PIE_COLORS.length]} />
-                    ))}
-                  </Pie>
-                  <Tooltip
-                    formatter={(value: number) => [`¥${value}`, '营收']}
-                    contentStyle={{
-                      borderRadius: 8,
-                      border: '1px solid #eee',
-                    }}
-                  />
-                </PieChart>
-              </ResponsiveContainer>
-            ) : (
-              <div className="h-[260px] flex items-center justify-center text-gray-400">
-                暂无数据
-              </div>
-            )}
-            {pieData.length > 0 && (
-              <div className="mt-3 flex flex-wrap gap-2">
-                {pieData.map((item, idx) => (
-                  <div key={item.name} className="flex items-center gap-1.5 text-xs">
-                    <div
-                      className="w-3 h-3 rounded-full"
-                      style={{ backgroundColor: PIE_COLORS[idx % PIE_COLORS.length] }}
-                    />
-                    <span className="text-gray-600">{item.name}</span>
-                  </div>
+                    {tab.icon}
+                    {tab.label}
+                  </button>
                 ))}
               </div>
-            )}
+            </div>
           </div>
 
-          <div className="bg-white rounded-xl p-5 border border-gray-100 shadow-sm lg:col-span-2">
-            <h3 className="font-bold text-gray-800 mb-4 flex items-center gap-2">
-              <Award className="w-5 h-5 text-orange-500" />
-              商品库存与销售详情
-            </h3>
-            <div className="overflow-x-auto">
-              <table className="w-full">
-                <thead>
-                  <tr className="text-xs text-gray-500 bg-gray-50">
-                    <th className="text-left px-4 py-2.5 font-medium">商品</th>
-                    <th className="text-center px-4 py-2.5 font-medium">已售</th>
-                    <th className="text-center px-4 py-2.5 font-medium">剩余</th>
-                    <th className="text-center px-4 py-2.5 font-medium">售罄率</th>
-                    <th className="text-center px-4 py-2.5 font-medium">营收</th>
-                    <th className="text-center px-4 py-2.5 font-medium">利润</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {productPerf.filter((p) => p.totalSold > 0 || p.remainingStock > 0).slice(0, 8).map((p) => (
-                    <tr key={p.productId} className="border-t border-gray-50 hover:bg-orange-50/30">
-                      <td className="px-4 py-3">
-                        <div className="flex items-center gap-2">
-                          <span className="text-xl">{p.emoji}</span>
-                          <span className="text-sm font-medium text-gray-800">{p.name}</span>
+          <div className="p-5">
+            {activeDimension === 'product' && (
+              <div className="space-y-4">
+                {productMultiMetrics.length > 0 ? (
+                  <>
+                    <div className="flex flex-wrap gap-2">
+                      {productMultiMetrics.map((p) => (
+                        <button
+                          key={p.productId}
+                          onClick={() => setSelectedProductId(p.productId)}
+                          className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-sm font-medium transition-all ${
+                            selectedProduct?.productId === p.productId
+                              ? 'bg-orange-500 text-white'
+                              : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                          }`}
+                        >
+                          <span>{p.emoji}</span>
+                          <span>{p.name}</span>
+                        </button>
+                      ))}
+                    </div>
+
+                    {selectedProduct && (
+                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                        <div>
+                          <h4 className="font-medium text-gray-700 mb-3 flex items-center gap-2">
+                            <span className="text-xl">{selectedProduct.emoji}</span>
+                            {selectedProduct.name} - 多指标对比
+                          </h4>
+                          <ResponsiveContainer width="100%" height={300}>
+                            <BarChart data={productBarChartData} layout="vertical">
+                              <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
+                              <XAxis type="number" tick={{ fontSize: 12 }} stroke="#999" />
+                              <YAxis
+                                type="category"
+                                dataKey="name"
+                                tick={{ fontSize: 12 }}
+                                stroke="#999"
+                                width={60}
+                              />
+                              <Tooltip
+                                formatter={(value: number, _name: string, props: { payload: { unit: string } }) => [
+                                  `${value} ${props.payload.unit}`,
+                                  '数值',
+                                ]}
+                                contentStyle={{
+                                  borderRadius: 8,
+                                  border: '1px solid #eee',
+                                  boxShadow: '0 2px 8px rgba(0,0,0,0.08)',
+                                }}
+                              />
+                              <Bar dataKey="value" radius={[0, 4, 4, 0]}>
+                                {productBarChartData.map((_, index) => (
+                                  <Cell key={`cell-${index}`} fill={PIE_COLORS[index % PIE_COLORS.length]} />
+                                ))}
+                              </Bar>
+                            </BarChart>
+                          </ResponsiveContainer>
                         </div>
-                      </td>
-                      <td className="text-center px-4 py-3">
-                        <span className="text-sm font-bold text-orange-600">{p.totalSold}</span>
-                      </td>
-                      <td className="text-center px-4 py-3">
-                        <span className="text-sm text-gray-600">{p.remainingStock}</span>
-                      </td>
-                      <td className="text-center px-4 py-3">
-                        <div className="inline-flex items-center gap-2">
-                          <div className="w-16 h-2 bg-gray-100 rounded-full overflow-hidden">
-                            <div
-                              className="h-full rounded-full transition-all"
-                              style={{
-                                width: `${Math.min(100, p.sellThroughRate)}%`,
-                                backgroundColor:
-                                  p.sellThroughRate >= 80
-                                    ? '#10B981'
-                                    : p.sellThroughRate >= 50
-                                    ? '#F59E0B'
-                                    : '#EF4444',
-                              }}
-                            />
+
+                        <div>
+                          <h4 className="font-medium text-gray-700 mb-3">商品详细数据</h4>
+                          <div className="overflow-x-auto">
+                            <table className="w-full">
+                              <thead>
+                                <tr className="text-xs text-gray-500 bg-gray-50">
+                                  <th className="text-left px-4 py-2.5 font-medium">商品</th>
+                                  <th className="text-center px-4 py-2.5 font-medium">销量</th>
+                                  <th className="text-center px-4 py-2.5 font-medium">营收</th>
+                                  <th className="text-center px-4 py-2.5 font-medium">利润</th>
+                                  <th className="text-center px-4 py-2.5 font-medium">售罄率</th>
+                                  <th className="text-center px-4 py-2.5 font-medium">客单价</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {productMultiMetrics.slice(0, 8).map((p) => (
+                                  <tr
+                                    key={p.productId}
+                                    className={`border-t border-gray-50 hover:bg-orange-50/30 cursor-pointer ${
+                                      selectedProduct?.productId === p.productId ? 'bg-orange-50/50' : ''
+                                    }`}
+                                    onClick={() => setSelectedProductId(p.productId)}
+                                  >
+                                    <td className="px-4 py-3">
+                                      <div className="flex items-center gap-2">
+                                        <span className="text-xl">{p.emoji}</span>
+                                        <span className="text-sm font-medium text-gray-800">{p.name}</span>
+                                      </div>
+                                    </td>
+                                    <td className="text-center px-4 py-3">
+                                      <span className="text-sm font-bold text-orange-600">{p.metrics.销量}</span>
+                                    </td>
+                                    <td className="text-center px-4 py-3">
+                                      <span className="text-sm font-medium text-blue-600">¥{p.metrics.营收.toFixed(2)}</span>
+                                    </td>
+                                    <td className="text-center px-4 py-3">
+                                      <span className="text-sm font-bold text-green-600">¥{p.metrics.利润.toFixed(2)}</span>
+                                    </td>
+                                    <td className="text-center px-4 py-3">
+                                      <span className={`text-sm font-medium ${
+                                        p.metrics.售罄率 >= 80 ? 'text-green-600' : p.metrics.售罄率 >= 50 ? 'text-orange-600' : 'text-red-600'
+                                      }`}>
+                                        {p.metrics.售罄率.toFixed(1)}%
+                                      </span>
+                                    </td>
+                                    <td className="text-center px-4 py-3">
+                                      <span className="text-sm text-gray-600">¥{p.metrics.客单价.toFixed(2)}</span>
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
                           </div>
-                          <span className="text-xs text-gray-500 w-10 text-left">
-                            {p.sellThroughRate.toFixed(0)}%
-                          </span>
                         </div>
-                      </td>
-                      <td className="text-center px-4 py-3">
-                        <span className="text-sm font-medium text-blue-600">¥{p.revenue.toFixed(2)}</span>
-                      </td>
-                      <td className="text-center px-4 py-3">
-                        <span className="text-sm font-bold text-green-600">¥{p.profit.toFixed(2)}</span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <EmptyState
+                    icon="📦"
+                    title="暂无商品销售数据"
+                    description="当前模拟经营中还没有商品被售出，无法展示商品维度的分析数据。"
+                  />
+                )}
+              </div>
+            )}
+
+            {activeDimension === 'time' && (
+              <div className="space-y-4">
+                {timeSeriesData.length > 0 ? (
+                  <>
+                    <div className="flex flex-wrap items-center gap-4">
+                      <span className="text-sm font-medium text-gray-700">选择指标：</span>
+                      <div className="flex flex-wrap gap-2">
+                        {Object.entries(METRIC_LABELS).map(([key, label]) => (
+                          <button
+                            key={key}
+                            onClick={() => toggleMetric(key)}
+                            className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-sm font-medium transition-all ${
+                              selectedMetrics.includes(key)
+                                ? 'text-white'
+                                : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                            }`}
+                            style={
+                              selectedMetrics.includes(key)
+                                ? { backgroundColor: METRIC_COLORS[key] }
+                                : undefined
+                            }
+                          >
+                            <div
+                              className="w-3 h-3 rounded-full"
+                              style={{ backgroundColor: METRIC_COLORS[key] }}
+                            />
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {selectedMetrics.length > 0 ? (
+                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                        <div>
+                          <h4 className="font-medium text-gray-700 mb-3">时段趋势对比</h4>
+                          <ResponsiveContainer width="100%" height={300}>
+                            <LineChart data={filteredTimeSeriesData}>
+                              <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
+                              <XAxis dataKey="hour" tick={{ fontSize: 12 }} stroke="#999" />
+                              <YAxis tick={{ fontSize: 12 }} stroke="#999" />
+                              <Tooltip
+                                contentStyle={{
+                                  borderRadius: 8,
+                                  border: '1px solid #eee',
+                                  boxShadow: '0 2px 8px rgba(0,0,0,0.08)',
+                                }}
+                              />
+                              <Legend />
+                              {selectedMetrics.map((m) => (
+                                <Line
+                                  key={m}
+                                  type="monotone"
+                                  dataKey={METRIC_LABELS[m]}
+                                  stroke={METRIC_COLORS[m]}
+                                  strokeWidth={3}
+                                  dot={{ fill: METRIC_COLORS[m], strokeWidth: 2, r: 4 }}
+                                  activeDot={{ r: 6 }}
+                                />
+                              ))}
+                            </LineChart>
+                          </ResponsiveContainer>
+                        </div>
+
+                        <div>
+                          <h4 className="font-medium text-gray-700 mb-3">时段详细数据</h4>
+                          <div className="overflow-x-auto">
+                            <table className="w-full">
+                              <thead>
+                                <tr className="text-xs text-gray-500 bg-gray-50">
+                                  <th className="text-left px-4 py-2.5 font-medium">时段</th>
+                                  {selectedMetrics.includes('visitors') && (
+                                    <th className="text-center px-4 py-2.5 font-medium">访客</th>
+                                  )}
+                                  {selectedMetrics.includes('buyers') && (
+                                    <th className="text-center px-4 py-2.5 font-medium">购买</th>
+                                  )}
+                                  {selectedMetrics.includes('revenue') && (
+                                    <th className="text-center px-4 py-2.5 font-medium">营收</th>
+                                  )}
+                                  {selectedMetrics.includes('profit') && (
+                                    <th className="text-center px-4 py-2.5 font-medium">利润</th>
+                                  )}
+                                  {selectedMetrics.includes('conversionRate') && (
+                                    <th className="text-center px-4 py-2.5 font-medium">转化率</th>
+                                  )}
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {timeSeriesData.map((item, idx) => (
+                                  <tr key={idx} className="border-t border-gray-50 hover:bg-orange-50/30">
+                                    <td className="px-4 py-3">
+                                      <span className="text-sm font-medium text-gray-800">{item.hour}</span>
+                                    </td>
+                                    {selectedMetrics.includes('visitors') && (
+                                      <td className="text-center px-4 py-3">
+                                        <span className="text-sm text-blue-600">{item.visitors}</span>
+                                      </td>
+                                    )}
+                                    {selectedMetrics.includes('buyers') && (
+                                      <td className="text-center px-4 py-3">
+                                        <span className="text-sm text-purple-600">{item.buyers}</span>
+                                      </td>
+                                    )}
+                                    {selectedMetrics.includes('revenue') && (
+                                      <td className="text-center px-4 py-3">
+                                        <span className="text-sm font-medium text-orange-600">¥{item.revenue}</span>
+                                      </td>
+                                    )}
+                                    {selectedMetrics.includes('profit') && (
+                                      <td className="text-center px-4 py-3">
+                                        <span className="text-sm font-bold text-green-600">¥{item.profit}</span>
+                                      </td>
+                                    )}
+                                    {selectedMetrics.includes('conversionRate') && (
+                                      <td className="text-center px-4 py-3">
+                                        <span className="text-sm text-pink-600">{item.conversionRate}%</span>
+                                      </td>
+                                    )}
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <EmptyState
+                        icon="📈"
+                        title="请选择至少一个指标"
+                        description="点击上方的指标按钮，选择要查看的时段趋势数据。"
+                      />
+                    )}
+                  </>
+                ) : (
+                  <EmptyState
+                    icon="⏰"
+                    title="暂无时段数据"
+                    description="当前还没有模拟经营的时段数据，需要先完成模拟经营。"
+                  />
+                )}
+              </div>
+            )}
+
+            {activeDimension === 'tag' && (
+              <div className="space-y-4">
+                {tagPerformance.length > 0 ? (
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                    <div>
+                      <h4 className="font-medium text-gray-700 mb-3">标签利润贡献占比</h4>
+                      <ResponsiveContainer width="100%" height={300}>
+                        <PieChart>
+                          <Pie
+                            data={tagPieData}
+                            cx="50%"
+                            cy="50%"
+                            innerRadius={50}
+                            outerRadius={90}
+                            paddingAngle={2}
+                            dataKey="value"
+                          >
+                            {tagPieData.map((_, index) => (
+                              <Cell key={`cell-${index}`} fill={PIE_COLORS[index % PIE_COLORS.length]} />
+                            ))}
+                          </Pie>
+                          <Tooltip
+                            formatter={(value: number, _name: string, props: { payload: { revenue: number; profitContribution: number; salesContribution: number; sold: number } }) => [
+                              <div key="tooltip">
+                                <p>利润: ¥{value}</p>
+                                <p>营收: ¥{props.payload.revenue}</p>
+                                <p>销量: {props.payload.sold}件</p>
+                                <p>利润贡献: {props.payload.profitContribution}%</p>
+                                <p>营收贡献: {props.payload.salesContribution}%</p>
+                              </div>,
+                              '标签数据',
+                            ]}
+                            contentStyle={{
+                              borderRadius: 8,
+                              border: '1px solid #eee',
+                            }}
+                          />
+                        </PieChart>
+                      </ResponsiveContainer>
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        {tagPieData.map((item, idx) => (
+                          <div key={item.name} className="flex items-center gap-1.5 text-xs">
+                            <div
+                              className="w-3 h-3 rounded-full"
+                              style={{ backgroundColor: PIE_COLORS[idx % PIE_COLORS.length] }}
+                            />
+                            <span className="text-gray-600">{item.name} ({item.profitContribution}%)</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <h4 className="font-medium text-gray-700 mb-3">标签表现详情</h4>
+                      <div className="overflow-x-auto">
+                        <table className="w-full">
+                          <thead>
+                            <tr className="text-xs text-gray-500 bg-gray-50">
+                              <th className="text-left px-4 py-2.5 font-medium">标签</th>
+                              <th className="text-center px-4 py-2.5 font-medium">商品数</th>
+                              <th className="text-center px-4 py-2.5 font-medium">总销量</th>
+                              <th className="text-center px-4 py-2.5 font-medium">营收</th>
+                              <th className="text-center px-4 py-2.5 font-medium">利润</th>
+                              <th className="text-center px-4 py-2.5 font-medium">利润贡献</th>
+                              <th className="text-center px-4 py-2.5 font-medium">营收贡献</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {tagPerformance.map((t, idx) => (
+                              <tr key={t.tag} className="border-t border-gray-50 hover:bg-orange-50/30">
+                                <td className="px-4 py-3">
+                                  <div className="flex items-center gap-2">
+                                    <div
+                                      className="w-3 h-3 rounded-full"
+                                      style={{ backgroundColor: PIE_COLORS[idx % PIE_COLORS.length] }}
+                                    />
+                                    <span className="text-sm font-medium text-gray-800">{t.tag}</span>
+                                  </div>
+                                </td>
+                                <td className="text-center px-4 py-3">
+                                  <span className="text-sm text-gray-600">{t.productCount}</span>
+                                </td>
+                                <td className="text-center px-4 py-3">
+                                  <span className="text-sm font-bold text-orange-600">{t.totalSold}</span>
+                                </td>
+                                <td className="text-center px-4 py-3">
+                                  <span className="text-sm font-medium text-blue-600">¥{t.revenue.toFixed(2)}</span>
+                                </td>
+                                <td className="text-center px-4 py-3">
+                                  <span className="text-sm font-bold text-green-600">¥{t.profit.toFixed(2)}</span>
+                                </td>
+                                <td className="text-center px-4 py-3">
+                                  <div className="inline-flex items-center gap-2">
+                                    <div className="w-12 h-2 bg-gray-100 rounded-full overflow-hidden">
+                                      <div
+                                        className="h-full bg-green-500 rounded-full"
+                                        style={{ width: `${Math.min(100, t.profitContribution)}%` }}
+                                      />
+                                    </div>
+                                    <span className="text-xs text-gray-500">{t.profitContribution}%</span>
+                                  </div>
+                                </td>
+                                <td className="text-center px-4 py-3">
+                                  <div className="inline-flex items-center gap-2">
+                                    <div className="w-12 h-2 bg-gray-100 rounded-full overflow-hidden">
+                                      <div
+                                        className="h-full bg-orange-500 rounded-full"
+                                        style={{ width: `${Math.min(100, t.salesContribution)}%` }}
+                                      />
+                                    </div>
+                                    <span className="text-xs text-gray-500">{t.salesContribution}%</span>
+                                  </div>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <EmptyState
+                    icon="🏷️"
+                    title="暂无标签数据"
+                    description="当前模拟经营中还没有商品被售出，或商品未设置场景标签，无法展示标签维度的分析数据。"
+                  />
+                )}
+              </div>
+            )}
           </div>
         </div>
 

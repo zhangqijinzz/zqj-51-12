@@ -21,6 +21,27 @@ export interface ProductPerformance {
   sellThroughRate: number;
 }
 
+export interface TagPerformance {
+  tag: string;
+  totalSold: number;
+  revenue: number;
+  profit: number;
+  productCount: number;
+  profitContribution: number;
+  salesContribution: number;
+}
+
+export interface TimeSeriesMetric {
+  hour: string;
+  visitors: number;
+  buyers: number;
+  revenue: number;
+  profit: number;
+  conversionRate: number;
+}
+
+export type AnalysisDimension = 'product' | 'time' | 'tag';
+
 export interface BusinessSuggestion {
   id: string;
   icon: string;
@@ -195,5 +216,115 @@ export class AnalyticsService {
       const order = { high: 0, medium: 1, low: 2 };
       return order[a.priority] - order[b.priority];
     });
+  }
+
+  static calculateTagPerformance(
+    results: SimulationResult[],
+    products: Product[]
+  ): TagPerformance[] {
+    const tagMap: Record<string, { sold: number; revenue: number; profit: number; products: Set<string> }> = {};
+    let totalRevenue = 0;
+    let totalProfit = 0;
+
+    results.forEach((r) => {
+      totalRevenue += r.revenue;
+      totalProfit += r.profit;
+      Object.entries(r.productSales).forEach(([pid, sale]) => {
+        const product = products.find((p) => p.id === pid);
+        if (product && sale.sold > 0) {
+          product.tags.forEach((tag) => {
+            if (!tagMap[tag]) {
+              tagMap[tag] = { sold: 0, revenue: 0, profit: 0, products: new Set() };
+            }
+            tagMap[tag].sold += sale.sold;
+            tagMap[tag].revenue += sale.sold * product.price;
+            tagMap[tag].profit += sale.sold * (product.price - product.cost);
+            tagMap[tag].products.add(product.id);
+          });
+        }
+      });
+    });
+
+    return Object.entries(tagMap)
+      .map(([tag, data]) => ({
+        tag,
+        totalSold: data.sold,
+        revenue: Math.round(data.revenue * 100) / 100,
+        profit: Math.round(data.profit * 100) / 100,
+        productCount: data.products.size,
+        profitContribution: totalProfit > 0 ? Math.round((data.profit / totalProfit) * 10000) / 100 : 0,
+        salesContribution: totalRevenue > 0 ? Math.round((data.revenue / totalRevenue) * 10000) / 100 : 0,
+      }))
+      .sort((a, b) => b.profit - a.profit);
+  }
+
+  static calculateTimeSeriesMetrics(results: SimulationResult[]): TimeSeriesMetric[] {
+    return results.map((r, idx) => ({
+      hour: `第${idx + 1}时`,
+      visitors: r.visitors,
+      buyers: r.buyers,
+      revenue: Math.round(r.revenue),
+      profit: Math.round(r.profit),
+      conversionRate: Math.round(r.conversionRate * 10) / 10,
+    }));
+  }
+
+  static calculateProductMultiMetrics(
+    results: SimulationResult[],
+    products: Product[]
+  ): Array<{
+    productId: string;
+    name: string;
+    emoji: string;
+    metrics: {
+      销量: number;
+      营收: number;
+      利润: number;
+      售罄率: number;
+      客单价: number;
+    };
+  }> {
+    const productSalesMap: Record<string, { sold: number; remaining: number }> = {};
+
+    results.forEach((r) => {
+      Object.entries(r.productSales).forEach(([pid, sale]) => {
+        if (!productSalesMap[pid]) {
+          productSalesMap[pid] = { sold: 0, remaining: sale.remaining };
+        }
+        productSalesMap[pid].sold += sale.sold;
+        productSalesMap[pid].remaining = sale.remaining;
+      });
+    });
+
+    return products
+      .map((p) => {
+        const sale = productSalesMap[p.id] || { sold: 0, remaining: p.stock };
+        const initialStock = p.stock;
+        const revenue = sale.sold * p.price;
+        const profit = sale.sold * (p.price - p.cost);
+        const sellThroughRate = initialStock > 0 ? (sale.sold / initialStock) * 100 : 0;
+        const avgSpendPerItem = sale.sold > 0 ? revenue / sale.sold : 0;
+
+        return {
+          productId: p.id,
+          name: p.name,
+          emoji: p.emoji,
+          metrics: {
+            销量: sale.sold,
+            营收: Math.round(revenue * 100) / 100,
+            利润: Math.round(profit * 100) / 100,
+            售罄率: Math.round(sellThroughRate * 10) / 10,
+            客单价: Math.round(avgSpendPerItem * 100) / 100,
+          },
+        };
+      })
+      .filter((p) => p.metrics.销量 > 0)
+      .sort((a, b) => b.metrics.利润 - a.metrics.利润);
+  }
+
+  static getAvailableTags(products: Product[]): string[] {
+    const tagSet = new Set<string>();
+    products.forEach((p) => p.tags.forEach((t) => tagSet.add(t)));
+    return Array.from(tagSet);
   }
 }
