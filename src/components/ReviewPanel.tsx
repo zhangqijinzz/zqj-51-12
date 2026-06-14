@@ -98,18 +98,18 @@ export default function ReviewPanel() {
   }, [discountRules, simulationResults, products]);
 
   const productPerf = useMemo(
-    () => AnalyticsService.calculateProductPerformance(simulationResults, products),
-    [simulationResults, products]
+    () => AnalyticsService.calculateProductPerformance(simulationResults, products, discountRules),
+    [simulationResults, products, discountRules]
   );
 
   const suggestions = useMemo(
-    () => AnalyticsService.generateSuggestions(simulationResults, products, selectedScene),
-    [simulationResults, products, selectedScene]
+    () => AnalyticsService.generateSuggestions(simulationResults, products, selectedScene, discountRules),
+    [simulationResults, products, selectedScene, discountRules]
   );
 
   const productMultiMetrics = useMemo(
-    () => AnalyticsService.calculateProductMultiMetrics(simulationResults, products),
-    [simulationResults, products]
+    () => AnalyticsService.calculateProductMultiMetrics(simulationResults, products, discountRules),
+    [simulationResults, products, discountRules]
   );
 
   const timeSeriesData = useMemo(
@@ -118,8 +118,8 @@ export default function ReviewPanel() {
   );
 
   const tagPerformance = useMemo(
-    () => AnalyticsService.calculateTagPerformance(simulationResults, products),
-    [simulationResults, products]
+    () => AnalyticsService.calculateTagPerformance(simulationResults, products, discountRules),
+    [simulationResults, products, discountRules]
   );
 
   const selectedProduct = useMemo(() => {

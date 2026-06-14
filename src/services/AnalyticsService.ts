@@ -1,4 +1,5 @@
-import type { SimulationResult, Product, Scene } from '@/types';
+import type { SimulationResult, Product, Scene, DiscountRule } from '@/types';
+import { PricingService } from './PricingService';
 
 export interface SummaryMetrics {
   totalVisitors: number;
@@ -51,6 +52,15 @@ export interface BusinessSuggestion {
 }
 
 export class AnalyticsService {
+  private static calculateProductFinancials(
+    product: Product,
+    quantity: number,
+    discountRules: DiscountRule[] = []
+  ): { revenue: number; cost: number; profit: number } {
+    if (quantity <= 0) return { revenue: 0, cost: 0, profit: 0 };
+    return PricingService.calculateProductRevenue(product, quantity, discountRules);
+  }
+
   static calculateSummary(results: SimulationResult[]): SummaryMetrics {
     if (results.length === 0) {
       return {
@@ -86,7 +96,8 @@ export class AnalyticsService {
 
   static calculateProductPerformance(
     results: SimulationResult[],
-    products: Product[]
+    products: Product[],
+    discountRules: DiscountRule[] = []
   ): ProductPerformance[] {
     const productSalesMap: Record<string, { sold: number; remaining: number }> = {};
 
@@ -104,8 +115,7 @@ export class AnalyticsService {
       .map((p) => {
         const sale = productSalesMap[p.id] || { sold: 0, remaining: p.stock };
         const initialStock = p.stock;
-        const revenue = sale.sold * p.price;
-        const profit = sale.sold * (p.price - p.cost);
+        const { revenue, profit } = this.calculateProductFinancials(p, sale.sold, discountRules);
         const sellThroughRate = initialStock > 0 ? (sale.sold / initialStock) * 100 : 0;
 
         return {
@@ -114,8 +124,8 @@ export class AnalyticsService {
           emoji: p.emoji,
           totalSold: sale.sold,
           remainingStock: sale.remaining,
-          revenue: Math.round(revenue * 100) / 100,
-          profit: Math.round(profit * 100) / 100,
+          revenue,
+          profit,
           sellThroughRate: Math.round(sellThroughRate * 100) / 100,
         };
       })
@@ -125,11 +135,12 @@ export class AnalyticsService {
   static generateSuggestions(
     results: SimulationResult[],
     products: Product[],
-    scene: Scene | null
+    scene: Scene | null,
+    discountRules: DiscountRule[] = []
   ): BusinessSuggestion[] {
     const suggestions: BusinessSuggestion[] = [];
     const summary = this.calculateSummary(results);
-    const productPerf = this.calculateProductPerformance(results, products);
+    const productPerf = this.calculateProductPerformance(results, products, discountRules);
 
     if (summary.totalProfit <= 0) {
       suggestions.push({
@@ -220,25 +231,25 @@ export class AnalyticsService {
 
   static calculateTagPerformance(
     results: SimulationResult[],
-    products: Product[]
+    products: Product[],
+    discountRules: DiscountRule[] = []
   ): TagPerformance[] {
     const tagMap: Record<string, { sold: number; revenue: number; profit: number; products: Set<string> }> = {};
-    let totalRevenue = 0;
-    let totalProfit = 0;
+    const totalRevenue = results.reduce((sum, r) => sum + r.revenue, 0);
+    const totalProfit = results.reduce((sum, r) => sum + r.profit, 0);
 
     results.forEach((r) => {
-      totalRevenue += r.revenue;
-      totalProfit += r.profit;
       Object.entries(r.productSales).forEach(([pid, sale]) => {
         const product = products.find((p) => p.id === pid);
         if (product && sale.sold > 0) {
+          const { revenue, profit } = this.calculateProductFinancials(product, sale.sold, discountRules);
           product.tags.forEach((tag) => {
             if (!tagMap[tag]) {
               tagMap[tag] = { sold: 0, revenue: 0, profit: 0, products: new Set() };
             }
             tagMap[tag].sold += sale.sold;
-            tagMap[tag].revenue += sale.sold * product.price;
-            tagMap[tag].profit += sale.sold * (product.price - product.cost);
+            tagMap[tag].revenue += revenue;
+            tagMap[tag].profit += profit;
             tagMap[tag].products.add(product.id);
           });
         }
@@ -271,7 +282,8 @@ export class AnalyticsService {
 
   static calculateProductMultiMetrics(
     results: SimulationResult[],
-    products: Product[]
+    products: Product[],
+    discountRules: DiscountRule[] = []
   ): Array<{
     productId: string;
     name: string;
@@ -300,8 +312,7 @@ export class AnalyticsService {
       .map((p) => {
         const sale = productSalesMap[p.id] || { sold: 0, remaining: p.stock };
         const initialStock = p.stock;
-        const revenue = sale.sold * p.price;
-        const profit = sale.sold * (p.price - p.cost);
+        const { revenue, profit } = this.calculateProductFinancials(p, sale.sold, discountRules);
         const sellThroughRate = initialStock > 0 ? (sale.sold / initialStock) * 100 : 0;
         const avgSpendPerItem = sale.sold > 0 ? revenue / sale.sold : 0;
 
@@ -311,8 +322,8 @@ export class AnalyticsService {
           emoji: p.emoji,
           metrics: {
             销量: sale.sold,
-            营收: Math.round(revenue * 100) / 100,
-            利润: Math.round(profit * 100) / 100,
+            营收: revenue,
+            利润: profit,
             售罄率: Math.round(sellThroughRate * 10) / 10,
             客单价: Math.round(avgSpendPerItem * 100) / 100,
           },

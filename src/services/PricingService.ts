@@ -66,4 +66,31 @@ export class PricingService {
       profit: Math.round((revenue - cost) * 100) / 100,
     };
   }
+
+  static calculateProductRevenue(
+    product: Product,
+    quantity: number,
+    discounts: DiscountRule[] = []
+  ): { revenue: number; cost: number; profit: number; effectivePrice: number } {
+    const cost = product.cost * quantity;
+    let revenue = product.price * quantity;
+
+    discounts.forEach((rule) => {
+      if (rule.type === 'bundle') {
+        revenue = PricingService.calculateBundlePrice(product.price, rule, quantity);
+      } else {
+        revenue = PricingService.applyDiscount(revenue, rule);
+      }
+    });
+
+    revenue = Math.round(revenue * 100) / 100;
+    const effectivePrice = quantity > 0 ? Math.round((revenue / quantity) * 100) / 100 : product.price;
+
+    return {
+      revenue,
+      cost: Math.round(cost * 100) / 100,
+      profit: Math.round((revenue - cost) * 100) / 100,
+      effectivePrice,
+    };
+  }
 }
